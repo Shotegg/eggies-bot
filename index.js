@@ -62,7 +62,7 @@ if (!token) {
 const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers] });
 const { scheduleMightPulseTasks, formatPower } = createMightPulseTasks({ client, mightPulseApiKey, mightPulseAllianceKingdomId, mightPulseAllianceTag, mightPulseGiftCodeAllianceTags, mightPulseWeeklyReportChannelId, mightPulseRecoveryCheckIntervalMs });
 const { saveGiftCodePlayerKingdom, redeemCodeForPlayer, syncGiftCodes, startGiftCodeWorker, maybeScanGiftCodesInBackground, scheduleGiftCodeAutoScan, scheduleGiftCodeRedemptionCleanup, isGiftCodeWorkerRunning } = createGiftCodeWorker({ client, giftCodeTerminalStatuses, giftCodeRetryDelayMs, giftCodeFailedRetryCooldownMs, giftCodeAutoScanIntervalMs, giftCodeCleanupAfterDays, defaultGiftCodeKingdomId, giftCodeDebug, giftCodeNotifyChannelId });
-const { buildReminderActionRow, handleAutocomplete, handleChatCommand, handleButton, handleSelectMenu, handleModalSubmit } = createInteractions({ leaderRoleId, snapshotUserId, snapshotKingdomId, reminderChannelId, defaultGiftCodeKingdomId, toEpochMs, formatPower, saveGiftCodePlayerKingdom, redeemCodeForPlayer, syncGiftCodes, startGiftCodeWorker, maybeScanGiftCodesInBackground, isGiftCodeWorkerRunning, giftCodeRetryDelayMs, giftCodeFailedRetryCooldownMs });
+const { buildReminderActionRow, handleAutocomplete, handleChatCommand, handleButton, handleSelectMenu, handleModalSubmit } = createInteractions({ leaderRoleId, snapshotUserId, snapshotKingdomId, reminderChannelId, defaultGiftCodeKingdomId, toEpochMs, formatPower, saveGiftCodePlayerKingdom, redeemCodeForPlayer, syncGiftCodes, startGiftCodeWorker, maybeScanGiftCodesInBackground, isGiftCodeWorkerRunning, giftCodeRetryDelayMs, giftCodeFailedRetryCooldownMs, wakeReminderCycle });
 startKeepAlive();
 
 client.once(Events.ClientReady, (readyClient) => {
@@ -102,19 +102,22 @@ function chunkUserIdsForReminder(userIds, suffix) {
   return chunks;
 }
 
-function getNextReminderDueMs(event, reminder, nowMs) {
+function getNextReminderDueMs(event, reminder, nowMs, oneMinute = false) {
   if (!event || reminder.active === false) return null;
 
   const baseMs = toEpochMs(event.nextAt);
   if (!baseMs) return null;
 
-  const remindMinutes = event.remindMinutesBefore ?? 60;
+  const remindMinutes = oneMinute ? 1 : (reminder.remindMinutesBefore ?? event.remindMinutesBefore ?? 60);
+  const lastNotified = (reminder.remindMinutesBefore ?? event.remindMinutesBefore ?? 60) === 1
+    ? (reminder.lastOneMinuteNotifiedOccurrenceMs ?? reminder.lastNotifiedOccurrenceMs)
+    : (oneMinute ? reminder.lastOneMinuteNotifiedOccurrenceMs : reminder.lastNotifiedOccurrenceMs);
   const remindOffsetMs = remindMinutes * 60 * 1000;
   const repeatHours = Number(event.repeatHours || 0);
   const repeatMs = repeatHours > 0 ? repeatHours * 60 * 60 * 1000 : 0;
 
   if (repeatMs === 0) {
-    if (reminder.lastNotifiedOccurrenceMs === baseMs) return null;
+    if (lastNotified === baseMs || nowMs >= baseMs) return null;
     return baseMs - remindOffsetMs;
   }
 
@@ -124,7 +127,7 @@ function getNextReminderDueMs(event, reminder, nowMs) {
   const cycles = Math.floor((nowMs - firstRemindMs) / repeatMs);
   const occurrenceMs = baseMs + cycles * repeatMs;
   const remindAtMs = occurrenceMs - remindOffsetMs;
-  if (reminder.lastNotifiedOccurrenceMs !== occurrenceMs && nowMs >= remindAtMs) return nowMs;
+  if (lastNotified !== occurrenceMs && nowMs >= remindAtMs) return nowMs;
 
   return occurrenceMs + repeatMs - remindOffsetMs;
 }
@@ -148,6 +151,8 @@ function getNextReminderCycleDelayMs(events, reminders) {
   for (const reminder of reminders) {
     const dueMs = getNextReminderDueMs(eventMap.get(reminder.eventKey), reminder, nowMs);
     if (dueMs) dueTimes.push(dueMs);
+    const oneMinuteDueMs = getNextReminderDueMs(eventMap.get(reminder.eventKey), reminder, nowMs, true);
+    if (oneMinuteDueMs) dueTimes.push(oneMinuteDueMs);
   }
 
   if (dueTimes.length === 0) return reminderMaxPollIntervalMs;
@@ -195,8 +200,18 @@ async function runReminderCycle(botClient) {
   return getNextReminderCycleDelayMs(events, reminders);
 }
 
+let reminderTimer;
+let reminderCycleRunning = false;
+let reminderWakeRequested = false;
+function wakeReminderCycle() {
+  if (reminderCycleRunning) { reminderWakeRequested = true; return; }
+  clearTimeout(reminderTimer);
+  scheduleReminderCycle(client, 0);
+}
+
 function scheduleReminderCycle(botClient, delayMs = reminderMinPollIntervalMs) {
-  setTimeout(async () => {
+  reminderTimer = setTimeout(async () => {
+    reminderCycleRunning = true;
     let nextDelayMs = reminderMaxPollIntervalMs;
     try {
       nextDelayMs = await runReminderCycle(botClient);
@@ -205,7 +220,10 @@ function scheduleReminderCycle(botClient, delayMs = reminderMinPollIntervalMs) {
       nextDelayMs = reminderMinPollIntervalMs;
     }
 
-    scheduleReminderCycle(botClient, nextDelayMs);
+    reminderCycleRunning = false;
+    const delay = reminderWakeRequested ? 0 : nextDelayMs;
+    reminderWakeRequested = false;
+    scheduleReminderCycle(botClient, delay);
   }, delayMs);
 }
 

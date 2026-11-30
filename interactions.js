@@ -1,9 +1,9 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle, StringSelectMenuBuilder } = require('discord.js');
-const { getEvents, getEventByKey, saveEvents, getReminders, deleteRemindersForUser, saveReminders, getGiftCodePlayers, getGiftCodePlayersForKingdom, getGiftCodePlayer, deleteGiftCodePlayer, getLatestKingdomSnapshot, saveKingdomSnapshot, upsertGiftCodes, isGiftCodeActive } = require('./storage');
+const { getEvents, getEventByKey, saveEvents, getReminders, setCustomReminder, deleteRemindersForUser, saveReminders, getGiftCodePlayers, getGiftCodePlayersForKingdom, getGiftCodePlayer, deleteGiftCodePlayer, getLatestKingdomSnapshot, saveKingdomSnapshot, upsertGiftCodes, isGiftCodeActive } = require('./storage');
 const { getCurrentMemberSnapshot } = require('./memberSnapshots');
 const { createTrialPlanner } = require('./trialPlanner');
 
-function createInteractions({ leaderRoleId, snapshotUserId, snapshotKingdomId, reminderChannelId, defaultGiftCodeKingdomId, toEpochMs, formatPower, saveGiftCodePlayerKingdom, redeemCodeForPlayer, syncGiftCodes, startGiftCodeWorker, maybeScanGiftCodesInBackground, isGiftCodeWorkerRunning, giftCodeRetryDelayMs, giftCodeFailedRetryCooldownMs }) {
+function createInteractions({ leaderRoleId, snapshotUserId, snapshotKingdomId, reminderChannelId, defaultGiftCodeKingdomId, toEpochMs, formatPower, saveGiftCodePlayerKingdom, redeemCodeForPlayer, syncGiftCodes, startGiftCodeWorker, maybeScanGiftCodesInBackground, isGiftCodeWorkerRunning, giftCodeRetryDelayMs, giftCodeFailedRetryCooldownMs, wakeReminderCycle = () => {} }) {
 const debugMemberUserIds = new Set();
 function buildIsoFromParts(dayRaw, monthRaw, hourRaw, minuteRaw) {
   const day = Number(dayRaw);
@@ -69,7 +69,8 @@ function buildReminderActionRow(eventKey) {
   return new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`sub:${eventKey}`).setLabel('Remind me').setStyle(ButtonStyle.Primary),
     new ButtonBuilder().setCustomId(`unsub:${eventKey}`).setLabel("Don't remind me").setStyle(ButtonStyle.Danger),
-    new ButtonBuilder().setCustomId(`info:${eventKey}`).setLabel('Info').setStyle(ButtonStyle.Secondary)
+    new ButtonBuilder().setCustomId(`info:${eventKey}`).setLabel('Info').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`custom:${eventKey}`).setLabel('Custom reminder').setStyle(ButtonStyle.Secondary)
   );
 }
 
@@ -492,7 +493,8 @@ async function handleChatCommand(interaction) {
       .setStyle(subscribed ? ButtonStyle.Danger : ButtonStyle.Primary);
 
     const infoButton = new ButtonBuilder().setCustomId(`info:${event.key}`).setLabel('Info').setStyle(ButtonStyle.Secondary);
-    const row = new ActionRowBuilder().addComponents(remindButton, infoButton);
+    const customButton = new ButtonBuilder().setCustomId(`custom:${event.key}`).setLabel('Custom reminder').setStyle(ButtonStyle.Secondary);
+    const row = new ActionRowBuilder().addComponents(remindButton, infoButton, customButton);
     if (leader) {
       row.addComponents(
         new ButtonBuilder().setCustomId(`allremind:${event.key}`).setLabel('Subscribe all members').setStyle(ButtonStyle.Primary)
@@ -680,6 +682,21 @@ async function subscribeAllMembersToEvent(interaction, eventKey) {
 async function handleButton(interaction) {
   if (interaction.customId.startsWith('trial:')) return trialPlanner.button(interaction);
   const [action, eventKey] = interaction.customId.split(':');
+
+  if (action === 'custom') {
+    const event = await getEventByKey(eventKey);
+    if (!event || !event.nextAt) {
+      await interaction.reply({ content: 'Event or event time is missing.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const input = new TextInputBuilder().setCustomId('minutes')
+      .setLabel('Minutes before (or default; subscribes you)').setStyle(TextInputStyle.Short)
+      .setPlaceholder('1?10080 or default to reset; also alerts 1 minute before').setRequired(true).setMaxLength(7);
+    const modal = new ModalBuilder().setCustomId(`custommodal:${eventKey}`)
+      .setTitle('Set your reminder').addComponents(new ActionRowBuilder().addComponents(input));
+    await interaction.showModal(modal);
+    return;
+  }
 
   if (action === 'giftplayer') {
     if (!isLeader(interaction)) {
@@ -947,6 +964,28 @@ async function handleEditNextAtModal(interaction) {
 }
 
 async function handleModalSubmit(interaction) {
+  if (interaction.customId.startsWith('custommodal:')) {
+    const eventKey = interaction.customId.slice('custommodal:'.length);
+    const event = await getEventByKey(eventKey);
+    if (!event || !event.nextAt) {
+      await interaction.reply({ content: 'Event or event time is missing.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const value = interaction.fields.getTextInputValue('minutes').trim().toLowerCase();
+    const minutes = value === 'default' ? null : Number(value);
+    const repeatMinutes = Number(event.repeatHours || 0) * 60;
+    if (value !== 'default' && (!/^[0-9]+$/.test(value) || !Number.isSafeInteger(minutes) || minutes < 1 || minutes > 10080 || (repeatMinutes > 0 && minutes >= repeatMinutes))) {
+      await interaction.reply({ content: 'Enter a whole number from 1 to 10080 minutes, or type `default` to use the event default. For repeating events, the number must be less than the time between occurrences. Open Custom reminder to try again.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    await setCustomReminder(interaction.user.id, eventKey, reminderChannelId, minutes);
+    wakeReminderCycle();
+    const effectiveMinutes = minutes ?? event.remindMinutesBefore ?? 60;
+    const timing = effectiveMinutes === 1 ? '1 minute before the event' : `${effectiveMinutes} minutes before the event and again 1 minute before`;
+    const source = minutes === null ? 'Using the event default. ' : '';
+    await interaction.reply({ content: `${source}You are subscribed to **${event.title}** and will be reminded ${timing}. You can change this anytime with Custom reminder; enter \`default\` to reset.`, flags: MessageFlags.Ephemeral });
+    return;
+  }
   if (interaction.customId.startsWith('trial:submit:')) return trialPlanner.submit(interaction);
   if (interaction.customId === 'giftplayer:searchmodal') {
     if (!isLeader(interaction)) {

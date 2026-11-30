@@ -16,6 +16,8 @@ create table if not exists public.reminder_subscriptions (
   channel_id text not null,
   active boolean not null default true,
   last_notified_occurrence_ms bigint,
+  remind_minutes_before integer check (remind_minutes_before > 0),
+  last_one_minute_notified_occurrence_ms bigint,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   primary key (user_id, event_key)

@@ -17,7 +17,7 @@ function setup(send, markNotified) {
     options: {
       client: { channels: { fetch: async () => ({ isTextBased: () => true, send }) } },
       events: [{ key: 'war', title: 'War' }], reminders, channelId: 'channel',
-      getOccurrence: () => ({ occurrenceMs: 123, remindMinutesBefore: 60 }),
+      getOccurrence: (event, now, offset) => offset === 60 ? ({ occurrenceMs: 123, remindMinutesBefore: 60 }) : null,
       chunkUserIds: (ids) => ids.map((id) => [id]),
       buildActionRow: () => ({}), markNotified, logger: { error() {} }
     }
@@ -46,4 +46,39 @@ test('a failed channel fetch or database write does not mark reminders as sent',
   options.client.channels.fetch = async () => ({ isTextBased: () => true, send: async () => {} });
   await deliverReminders(options);
   assert.deepEqual(reminders.map((r) => r.lastNotifiedOccurrenceMs), [null, null]);
+});
+
+
+test('custom and one-minute reminders are delivered independently and never after the event', async () => {
+  const base = Date.parse('2026-01-01T12:00:00Z');
+  const sent = [];
+  const marks = [];
+  const reminder = { userId: 'a', eventKey: 'war', remindMinutesBefore: 10 };
+  const options = {
+    client: { channels: { fetch: async () => ({ isTextBased: () => true, send: async (message) => sent.push(message.content) }) } },
+    events: [{ key: 'war', title: 'War', nextAt: new Date(base).toISOString(), remindMinutesBefore: 60 }],
+    reminders: [reminder], channelId: 'channel', getOccurrence: getOccurrenceToNotify,
+    chunkUserIds: (ids) => [ids], buildActionRow: () => ({}),
+    markNotified: async (event, ids, occurrence, kind) => marks.push(kind)
+  };
+  await deliverReminders({ ...options, now: base - 600000 });
+  await deliverReminders({ ...options, now: base - 60000 });
+  await deliverReminders({ ...options, now: base - 30000 });
+  assert.deepEqual(marks, ['regular', 'oneMinute']);
+  assert.match(sent[0], /10 minutes/);
+  assert.match(sent[1], /1 minute$/);
+  assert.equal(getOccurrenceToNotify(options.events[0], base, 1), null);
+});
+
+test('a one-minute preference produces only one reminder', async () => {
+  const base = Date.parse('2026-01-01T12:00:00Z');
+  const marks = [];
+  const reminder = { userId: 'a', eventKey: 'war', remindMinutesBefore: 1 };
+  const options = { client: { channels: { fetch: async () => ({ isTextBased: () => true, send: async () => {} }) } },
+    events: [{ key: 'war', title: 'War', nextAt: new Date(base).toISOString() }], reminders: [reminder],
+    channelId: 'channel', getOccurrence: getOccurrenceToNotify, chunkUserIds: ids => [ids], buildActionRow: () => ({}),
+    markNotified: async (event, ids, occurrence, kind) => marks.push(kind), now: base - 60000 };
+  await deliverReminders(options);
+  await deliverReminders(options);
+  assert.deepEqual(marks, ['both']);
 });

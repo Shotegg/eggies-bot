@@ -42,7 +42,9 @@ function mapReminderRow(row) {
     channelId: row.channel_id,
     eventKey: row.event_key,
     active: row.active !== false,
-    lastNotifiedOccurrenceMs: row.last_notified_occurrence_ms
+    lastNotifiedOccurrenceMs: row.last_notified_occurrence_ms,
+    remindMinutesBefore: row.remind_minutes_before,
+    lastOneMinuteNotifiedOccurrenceMs: row.last_one_minute_notified_occurrence_ms
   };
 }
 
@@ -52,7 +54,9 @@ function mapReminderToRow(reminder) {
     channel_id: reminder.channelId,
     event_key: reminder.eventKey,
     active: reminder.active !== false,
-    last_notified_occurrence_ms: reminder.lastNotifiedOccurrenceMs ?? null
+    last_notified_occurrence_ms: reminder.lastNotifiedOccurrenceMs ?? null,
+    remind_minutes_before: reminder.remindMinutesBefore ?? null,
+    last_one_minute_notified_occurrence_ms: reminder.lastOneMinuteNotifiedOccurrenceMs ?? null
   };
 }
 
@@ -129,7 +133,7 @@ async function getReminders() {
   for (let from = 0; ; from += pageSize) {
     const { data, error } = await supabase
       .from('reminder_subscriptions')
-      .select('user_id,channel_id,event_key,active,last_notified_occurrence_ms')
+      .select('user_id,channel_id,event_key,active,last_notified_occurrence_ms,remind_minutes_before,last_one_minute_notified_occurrence_ms')
       .order('user_id')
       .order('event_key')
       .range(from, from + pageSize - 1);
@@ -138,6 +142,17 @@ async function getReminders() {
     if (!data || data.length < pageSize) break;
   }
   return rows.map(mapReminderRow);
+}
+
+async function setCustomReminder(userId, eventKey, channelId, minutes) {
+  const { data: existing, error: readError } = await supabase.from('reminder_subscriptions')
+    .select('user_id').eq('user_id', userId).eq('event_key', eventKey).maybeSingle();
+  if (readError) throw readError;
+  const query = supabase.from('reminder_subscriptions');
+  const { error } = existing
+    ? await query.update({ remind_minutes_before: minutes, active: true, channel_id: channelId }).eq('user_id', userId).eq('event_key', eventKey)
+    : await query.insert({ user_id: userId, event_key: eventKey, channel_id: channelId, active: true, remind_minutes_before: minutes });
+  if (error) throw error;
 }
 
 async function deleteRemindersForUser(userId) {
@@ -150,10 +165,10 @@ async function deleteRemindersForUser(userId) {
   return (data || []).length;
 }
 
-async function markRemindersNotified(eventKey, userIds, occurrenceMs) {
+async function markRemindersNotified(eventKey, userIds, occurrenceMs, kind = 'regular') {
   if (userIds.length === 0) return;
   const { error } = await supabase.from('reminder_subscriptions')
-    .update({ last_notified_occurrence_ms: occurrenceMs })
+    .update(kind === 'both' ? { last_notified_occurrence_ms: occurrenceMs, last_one_minute_notified_occurrence_ms: occurrenceMs } : kind === 'oneMinute' ? { last_one_minute_notified_occurrence_ms: occurrenceMs } : { last_notified_occurrence_ms: occurrenceMs })
     .eq('event_key', eventKey).eq('active', true).in('user_id', userIds);
   if (error) throw error;
 }
@@ -574,6 +589,7 @@ module.exports = {
   getEventByKey,
   saveEvents,
   getReminders,
+  setCustomReminder,
   deleteRemindersForUser,
   markRemindersNotified,
   getDiscordMemberSnapshot,
