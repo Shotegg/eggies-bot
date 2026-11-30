@@ -69,6 +69,7 @@ function mapGiftCodePlayerRow(row) {
     power: row.power == null ? null : Number(row.power),
     allianceTag: row.alliance_tag || '',
     allianceName: row.alliance_name || '',
+    allianceRank: row.alliance_rank ?? null,
     active: row.active !== false
   };
 }
@@ -247,6 +248,7 @@ async function upsertGiftCodePlayers(players) {
     power: player.power ?? null,
     alliance_tag: player.allianceTag || '',
     alliance_name: player.allianceName || '',
+    alliance_rank: player.allianceRank ?? null,
     active: player.active !== false,
     last_seen_at: seenAt
   }));
@@ -260,7 +262,7 @@ async function upsertGiftCodePlayers(players) {
 async function getGiftCodePlayers() {
   const { data, error } = await supabase
     .from('gift_code_players')
-    .select('player_id,nickname,kid,stove_lv,power,alliance_tag,alliance_name,active')
+    .select('player_id,nickname,kid,stove_lv,power,alliance_tag,alliance_name,alliance_rank,active')
     .eq('active', true)
     .order('player_id', { ascending: true });
 
@@ -339,7 +341,8 @@ async function saveWeeklyPowerSnapshot(weekStart, members) {
     week_start: weekStart,
     player_id: String(member.playerId),
     nickname: member.nickname || '',
-    power: member.power
+    power: member.power,
+    alliance_rank: member.allianceRank ?? null
   }));
   const { error } = await supabase
     .from('alliance_weekly_power_snapshots')
@@ -370,7 +373,7 @@ async function markMightPulseDailySyncComplete(syncDate) {
 async function getWeeklyPowerSnapshot(weekStart) {
   const { data, error } = await supabase
     .from('alliance_weekly_power_snapshots')
-    .select('week_start,player_id,nickname,power')
+    .select('week_start,player_id,nickname,power,alliance_rank')
     .eq('week_start', weekStart);
 
   if (error) throw error;

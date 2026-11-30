@@ -25,7 +25,7 @@ async function fetchAllianceRoster(kingdomId, allianceTag, apiKey, maxAgeSeconds
 
   const url = new URL(`${API_BASE_URL}/alliances/${encodeURIComponent(String(kingdomId))}/${encodeURIComponent(allianceTag)}`);
   // members_base refreshes every member's base stats in one API request.
-  url.searchParams.set('include', 'info,members_base');
+  url.searchParams.set('include', allianceTag === 'EGG' ? 'info,roster,members_base' : 'info,members_base');
   url.searchParams.set('max_age', String(maxAgeSeconds));
 
   const controller = new AbortController();
@@ -55,6 +55,7 @@ async function fetchAllianceRoster(kingdomId, allianceTag, apiKey, maxAgeSeconds
       members: data.members.map((member) => ({
         playerId: String(member.governor_id),
         nickname: typeof member.nick_name === 'string' ? member.nick_name.trim() : '',
+        allianceRank: allianceTag === 'EGG' && Number.isInteger(member.alliance_rank) ? member.alliance_rank : null,
         power: Number.isFinite(Number(member.power)) ? Number(member.power) : null,
         stoveLv: Number.isFinite(Number(member.town_center_level)) ? Number(member.town_center_level) : null
       })).filter((member) => member.playerId && member.playerId !== 'undefined')

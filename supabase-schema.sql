@@ -45,6 +45,7 @@ create table if not exists public.gift_code_players (
 alter table public.gift_code_players add column if not exists power bigint;
 alter table public.gift_code_players add column if not exists alliance_tag text not null default '';
 alter table public.gift_code_players add column if not exists alliance_name text not null default '';
+alter table public.gift_code_players add column if not exists alliance_rank integer;
 
 create table if not exists public.migrant_score_cache (
   player_id text primary key references public.gift_code_players(player_id) on delete cascade,
@@ -62,6 +63,7 @@ create table if not exists public.alliance_weekly_power_snapshots (
   created_at timestamptz not null default now(),
   primary key (week_start, player_id)
 );
+alter table public.alliance_weekly_power_snapshots add column if not exists alliance_rank integer;
 
 create table if not exists public.alliance_weekly_power_reports (
   week_start date primary key,

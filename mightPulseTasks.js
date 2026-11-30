@@ -42,6 +42,7 @@ async function syncEggAllianceRoster() {
           power: member.power,
           allianceTag: roster.allianceTag,
           allianceName: roster.allianceName,
+          allianceRank: roster.allianceTag === 'EGG' ? member.allianceRank : null,
           active: true
         });
       }
@@ -114,6 +115,7 @@ function formatMetricPlayer(player, metric, isPercent = false) {
 function buildWeeklyPowerReport(currentRows, previousRows, reportDate, reportKind) {
   const previousByPlayerId = new Map(previousRows.map((row) => [String(row.player_id), row]));
   const comparisons = currentRows
+    .filter((current) => Number(current.alliance_rank) !== 1)
     .map((current) => {
       const previous = previousByPlayerId.get(String(current.player_id));
       if (!previous || current.power == null || previous.power == null) return null;
@@ -168,6 +170,7 @@ function buildWeeklyPowerReport(currentRows, previousRows, reportDate, reportKin
 function buildPushWeekLossReport(currentRows, previousRows, snapshotDate) {
   const previousByPlayerId = new Map(previousRows.map((row) => [String(row.player_id), row]));
   const losses = currentRows
+    .filter((current) => Number(current.alliance_rank) !== 1)
     .map((current) => {
       const previous = previousByPlayerId.get(String(current.player_id));
       if (!previous || current.power == null || previous.power == null) return null;
@@ -330,7 +333,7 @@ function scheduleMightPulseTasks() {
 }
 
 
-return { scheduleMightPulseTasks, formatPower };
+return { scheduleMightPulseTasks, formatPower, buildWeeklyPowerReport, buildPushWeekLossReport };
 }
 
 module.exports = { createMightPulseTasks };
