@@ -12,6 +12,8 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const GIFT_CODE_TIMEOUT_RETRY_MS = 60000;
+let giftCodeRetryTimer = null;
 let giftCodeNotificationTimer = null;
 const giftCodeNotificationBuffer = new Map();
 let lastGiftCodeScanMs = 0;
@@ -41,19 +43,21 @@ function isGiftCodeTerminalStatus(status) {
 function isGiftCodeAttemptCoolingDown(redemption, nowMs = Date.now()) {
   if (!redemption || isGiftCodeTerminalStatus(redemption.status)) return false;
   const lastAttemptMs = Date.parse(redemption.last_attempt_at);
-  return Number.isFinite(lastAttemptMs) && nowMs - lastAttemptMs < giftCodeFailedRetryCooldownMs;
+  const cooldownMs = String(redemption.err_code) === '40004' ? GIFT_CODE_TIMEOUT_RETRY_MS : giftCodeFailedRetryCooldownMs;
+  return Number.isFinite(lastAttemptMs) && nowMs - lastAttemptMs < cooldownMs;
 }
 
 function classifyGiftCodeFailure(errCode, message) {
   const normalized = String(message || '').toLowerCase();
 
+  if (errCode === '40004') return 'timeout_retry';
   if (['40001', '40002', '40008'].includes(errCode) || normalized.includes('already claimed') || normalized.includes('already redeemed') || normalized.includes('received')) {
     return 'already_redeemed';
   }
   if (['40003', '40007', '40015'].includes(errCode) || normalized.includes('expired')) {
     return 'expired';
   }
-  if (errCode === '40004' || normalized.includes('claim limit') || normalized.includes('redemption limit')) {
+  if (normalized.includes('claim limit') || normalized.includes('redemption limit')) {
     return 'claim_limit_reached';
   }
   if (errCode === '40005' || normalized.includes('redeemed successfully') || normalized.includes('please claim the rewards')) {
@@ -283,6 +287,17 @@ async function runGiftCodeWorker() {
 
       const next = findNextGiftCodeAttempt(players, codes, redemptionIndex);
       if (!next) {
+        const timeoutRetryTimes = redemptions
+          .filter((row) => String(row.err_code) === '40004' && players.some((player) => String(player.playerId) === String(row.player_id)) && codes.some((code) => code.code.toLowerCase() === String(row.code).toLowerCase()))
+          .map((row) => Date.parse(row.last_attempt_at) + GIFT_CODE_TIMEOUT_RETRY_MS)
+          .filter(Number.isFinite);
+        if (timeoutRetryTimes.length && !giftCodeRetryTimer) {
+          const delay = Math.max(0, Math.min(...timeoutRetryTimes) - Date.now());
+          giftCodeRetryTimer = setTimeout(() => {
+            giftCodeRetryTimer = null;
+            startGiftCodeWorker();
+          }, delay);
+        }
         logGiftCodeDebug('worker stopped: no pending work');
         break;
       }

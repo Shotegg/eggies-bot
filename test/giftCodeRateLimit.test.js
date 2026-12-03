@@ -12,6 +12,11 @@ test('previously misclassified 40007 records are treated as expired', () => {
   assert.equal(normalizeGiftCodeRedemption({ ...old, err_code: '40008' }).status, 'town_center_too_low');
 });
 
+test('previously terminal 40004 records become retryable', () => {
+  const old = { status: 'claim_limit_reached', err_code: '40004', message: 'TIMEOUT RETRY.' };
+  assert.equal(normalizeGiftCodeRedemption(old).status, 'timeout_retry');
+});
+
 test('40007 is returned immediately without retry', async () => {
   const options = { wait: async () => {}, logger: quiet };
   let calls = 0;

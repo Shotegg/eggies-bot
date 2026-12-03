@@ -2,6 +2,9 @@ const RATE_LIMIT_RETRY_DELAY_MS = 5000;
 const MAX_RATE_LIMIT_RETRIES = 3;
 
 function normalizeGiftCodeRedemption(row) {
+  if (String(row.err_code) === '40004') {
+    return { ...row, status: 'timeout_retry' };
+  }
   if (String(row.err_code) === '40007') {
     return { ...row, status: 'expired' };
   }
