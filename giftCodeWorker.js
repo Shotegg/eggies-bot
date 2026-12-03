@@ -139,15 +139,17 @@ async function redeemCodeForPlayer(player, code) {
 
   const { result, rateLimitExhausted } = await redeemWithRateLimitRetry(redeemGiftCode, playerId, code, playerInfo.kid);
   const raw = result.redeem?.data || result.player?.data || {};
-  logGiftCodeDebug('redeem result', {
-    playerId: String(playerId),
-    code,
-    kid: playerInfo.kid,
-    ok: result.ok,
-    step: result.step,
-    message: result.message,
-    errCode: raw.err_code || null
-  });
+  if (!result.ok && classifyGiftCodeFailure(raw.err_code == null ? null : String(raw.err_code), result.message || raw.msg) !== 'success') {
+    logGiftCodeDebug('redeem result', {
+      playerId: String(playerId),
+      code,
+      kid: playerInfo.kid,
+      ok: result.ok,
+      step: result.step,
+      message: result.message,
+      errCode: raw.err_code || null
+    });
+  }
 
   const expiredCode = !result.ok && String(raw.err_code) === '40007';
   if (expiredCode) {
